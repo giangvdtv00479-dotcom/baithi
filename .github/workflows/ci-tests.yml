@@ -1,0 +1,96 @@
+name: Cinema Ticket Mini - Automated Testing CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: .
+
+jobs:
+  automated-tests:
+    name: Build & Run JUnit 5, TestNG (Smoke & Full), Selenium POM
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Verify Google Chrome for Selenium Headless
+        run: |
+          google-chrome --version || true
+
+      - name: Compile application and tests
+        run: mvn -B test-compile
+
+      # 1. Smoke Gate (TestNG group=smoke) - Bắt buộc PASS 100%
+      - name: Run TestNG Smoke Suite (-Ptestng -Dgroups=smoke)
+        run: |
+          mvn -B test -Ptestng -Dgroups=smoke
+          mkdir -p target/ci-reports/testng-smoke
+          cp -r target/surefire-reports/* target/ci-reports/testng-smoke/ || true
+
+      # 2. JUnit 5 Unit Tests (có 1 case phát hiện Seeded Bug #1 ở TicketPricingService)
+      - name: Run JUnit 5 Suite (-Pjunit)
+        id: junit
+        continue-on-error: true
+        run: |
+          mvn -B test -Pjunit
+        shell: bash
+
+      - name: Archive JUnit 5 Surefire Reports
+        if: always()
+        run: |
+          mkdir -p target/ci-reports/junit
+          cp -r target/surefire-reports/* target/ci-reports/junit/ || true
+
+      # 3. TestNG Full Suite (có 1 case phát hiện Seeded Bug #2 ở LoginServlet.doGet)
+      - name: Run TestNG Full Suite (-Ptestng)
+        id: testng
+        continue-on-error: true
+        run: |
+          mvn -B test -Ptestng
+        shell: bash
+
+      - name: Archive TestNG Surefire & HTML Reports
+        if: always()
+        run: |
+          mkdir -p target/ci-reports/testng-full
+          cp -r target/surefire-reports/* target/ci-reports/testng-full/ || true
+
+      # 4. Selenium POM E2E Tests (AppServer tự khởi chạy nếu port 8080 chưa mở; có 1 case phát hiện Seeded Bug #3 ở shows.jsp)
+      - name: Run Selenium POM Suite (-Pselenium, --headless=new)
+        id: selenium
+        continue-on-error: true
+        run: |
+          mvn -B test -Pselenium -Dheadless=true
+        shell: bash
+
+      - name: Archive Selenium Surefire Reports
+        if: always()
+        run: |
+          mkdir -p target/ci-reports/selenium
+          cp -r target/surefire-reports/* target/ci-reports/selenium/ || true
+
+      # 5. Upload toàn bộ Surefire, TestNG HTML, ExtentReport và Screenshots lên GitHub Actions Artifacts
+      - name: Upload Test Reports & Screenshots Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinema-ticket-mini-test-reports
+          path: |
+            target/ci-reports/
+            target/surefire-reports/
+            target/reports/
+          retention-days: 14
